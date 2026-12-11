@@ -10,13 +10,7 @@ export type FtpOperation =
   | { type: "download"; path: string }
   | { type: "upload"; path: string; contentBase64: string };
 
-export async function runFtp(
-  config: ResolvedConfig,
-  name: string,
-  operation: FtpOperation,
-  source: ExecutionSource,
-  actor?: string,
-): Promise<unknown> {
+export async function openFtpConnection(config: ResolvedConfig, name: string) {
   const targets = config.ftpTargets ?? {};
   if (!Object.hasOwn(targets, name)) throw new Error(`Unknown FTP target ${JSON.stringify(name)}`);
   const target = targets[name]!;
@@ -25,6 +19,36 @@ export async function runFtp(
     : target.passwordEnv && process.env[target.passwordEnv];
   if (!password) throw new Error(`Set ${target.passwordEnv} in the service environment for FTP target ${name}`);
   if (/[\r\n\0]/.test(password)) throw new Error("FTP password contains an unsupported character");
+  const client = new Client(config.dynamicDefaults.timeoutMs, {
+    maxListingBytes: config.dynamicDefaults.maxOutputBytes, allowSeparateTransferHost: false,
+  });
+  try {
+    await client.access({
+      host: target.host, port: target.port, user: target.username, password, secure: target.protocol === "ftps",
+    });
+    return { client, password };
+  } catch (error) {
+    client.close();
+    throw sanitizedError(error, password);
+  }
+}
+
+function sanitizedError(error: unknown, password: string): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  return new Error(message.replaceAll(password, "[redacted]"));
+}
+
+export async function runFtp(
+  config: ResolvedConfig,
+  name: string,
+  operation: FtpOperation,
+  source: ExecutionSource,
+  actor?: string,
+  existing?: Awaited<ReturnType<typeof openFtpConnection>>,
+): Promise<unknown> {
+  const targets = config.ftpTargets ?? {};
+  if (!Object.hasOwn(targets, name)) throw new Error(`Unknown FTP target ${JSON.stringify(name)}`);
+  const target = targets[name]!;
   if ("path" in operation && /[\r\n\0]/.test(operation.path ?? "")) throw new Error("Invalid FTP path");
   const limit = config.dynamicDefaults.maxOutputBytes;
   let upload: Buffer | undefined;
@@ -35,16 +59,11 @@ export async function runFtp(
   }
   const event = { target: name, protocol: target.protocol, source, actor, event: `ftp_${operation.type}` };
   await appendAudit(config, { ...event, status: "started" });
-  const client = new Client(config.dynamicDefaults.timeoutMs, { maxListingBytes: limit, allowSeparateTransferHost: false });
+  let connection = existing;
   let ok = false;
   try {
-    await client.access({
-      host: target.host,
-      port: target.port,
-      user: target.username,
-      password,
-      secure: target.protocol === "ftps",
-    });
+    connection ??= await openFtpConnection(config, name);
+    const { client } = connection;
     let result: object;
     switch (operation.type) {
       case "check":
@@ -75,10 +94,9 @@ export async function runFtp(
     ok = true;
     return { target: name, ...result };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(message.replaceAll(password, "[redacted]"));
+    throw connection ? sanitizedError(error, connection.password) : error;
   } finally {
-    client.close();
+    if (!existing) connection?.client.close();
     await appendAudit(config, { ...event, status: ok ? "completed" : "failed" });
   }
 }

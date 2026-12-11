@@ -6,6 +6,7 @@ import { commandFingerprint } from "./audit.js";
 import { loadConfig } from "./config.js";
 import { runFtp } from "./ftp.js";
 import { evaluateCommand, evaluateDynamicCommand, getSavedCommand, getTarget } from "./policy.js";
+import { Sessions } from "./sessions.js";
 import { checkConnection, checkDynamicConnection, runDynamicCommand, runRemoteCommand } from "./ssh.js";
 import type { McpAccessContext, ResolvedConfig } from "./types.js";
 
@@ -55,11 +56,14 @@ const dynamicConnectionSchema = z.object({
 });
 
 function requireExactlyOneConnection(
-  value: { target?: string; connection?: unknown },
+  value: { target?: string; connection?: unknown; session?: string },
   context: z.core.$RefinementCtx,
 ): void {
   if ((value.target === undefined) === (value.connection === undefined)) {
     context.addIssue({ code: "custom", message: "Provide exactly one of target or connection" });
+  }
+  if (value.session && !value.target) {
+    context.addIssue({ code: "custom", message: "A session requires a saved target" });
   }
 }
 
@@ -67,13 +71,49 @@ export function createMcpServer(
   initialConfig: ResolvedConfig,
   access: McpAccessContext = LOCAL_ACCESS,
   readConfig = async () => initialConfig,
+  sessions = new Sessions(),
 ): McpServer {
   const source = access.transport === "http" ? "mcp-http" : "mcp";
+  const owner = `${access.transport}:${access.clientId ?? ""}`;
   const server = new McpServer(
     { name: "mcp-ssh-connectors", version: "0.3.0" },
     {
       instructions:
         "ssh_check and ssh_exec accept either a configured target or an arbitrary dynamic connection with a password/private key. Dynamic commands are unrestricted after single-line and size validation. Never repeat credentials in output.",
+    },
+  );
+
+  server.registerTool(
+    "session_open",
+    {
+      title: "Open a reusable connection",
+      description: "Log in to a saved SSH, FTP or FTPS target. Pass the returned session ID to later operations on that target. For FTPS profiles use protocol ftp.",
+      inputSchema: z.object({ protocol: z.enum(["ssh", "ftp"]), target: z.string().min(1) }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async ({ protocol, target }) => {
+      const read = authorizeAccess(access, protocol === "ssh" ? "ssh:read" : "ftp:read", target);
+      const write = authorizeAccess(access, protocol === "ssh" ? "ssh:exec" : "ftp:write", target);
+      if (!read.allowed && !write.allowed) return textResult(read, true);
+      try {
+        return textResult(await sessions.open(await readConfig(), owner, protocol, target));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "session_close",
+    {
+      title: "Close a reusable connection",
+      description: "Disconnect the caller's saved connection session.",
+      inputSchema: z.object({ session: z.uuid() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ session }) => {
+      sessions.close(session, owner);
+      return textResult({ closed: true });
     },
   );
 
@@ -125,6 +165,7 @@ export function createMcpServer(
       description: "Connect on demand to a saved FTP/FTPS target. Check login, list files, download as Base64, or upload Base64 (may overwrite). Requires ftp:read or ftp:write.",
       inputSchema: z.object({
         target: z.string().min(1),
+        session: z.uuid().optional(),
         operation: z.discriminatedUnion("type", [
           z.object({ type: z.literal("check") }),
           z.object({ type: z.literal("list"), path: z.string().optional() }),
@@ -134,11 +175,15 @@ export function createMcpServer(
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
-    async ({ target, operation }) => {
+    async ({ target, operation, session }) => {
       const decision = authorizeAccess(access, operation.type === "upload" ? "ftp:write" : "ftp:read", target);
       if (!decision.allowed) return textResult(decision, true);
       try {
-        return textResult(await runFtp(await readConfig(), target, operation, source, access.clientId));
+        const config = await readConfig();
+        const result = session
+          ? await sessions.ftp(config, owner, session, target, operation, { source, actor: access.clientId })
+          : await runFtp(config, target, operation, source, access.clientId);
+        return textResult(result);
       } catch (error) {
         return errorResult(error);
       }
@@ -174,17 +219,20 @@ export function createMcpServer(
       inputSchema: z.object({
         target: z.string().optional().describe("Configured target from ssh_list_targets"),
         connection: dynamicConnectionSchema.optional().describe("Arbitrary SSH server and request-scoped credential"),
+        session: z.uuid().optional(),
       }).superRefine(requireExactlyOneConnection),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ target, connection }) => {
+    async ({ target, connection, session }) => {
       const accessDecision = authorizeAccess(access, "ssh:read", target);
       if (!accessDecision.allowed) return textResult(accessDecision, true);
       try {
         const config = await readConfig();
         const result = connection
           ? await checkDynamicConnection(config, connection, source, access.clientId)
-          : await checkConnection(config, target!, source, access.clientId);
+          : session
+            ? await sessions.ssh(config, owner, session, target!, "true", { source, actor: access.clientId, eventType: "check" })
+            : await checkConnection(config, target!, source, access.clientId);
         return textResult(result, !result.ok);
       } catch (error) {
         return errorResult(error);
@@ -201,6 +249,7 @@ export function createMcpServer(
       inputSchema: z.object({
         target: z.string().optional().describe("Configured target from ssh_list_targets"),
         connection: dynamicConnectionSchema.optional().describe("Arbitrary SSH server and request-scoped credential"),
+        session: z.uuid().optional(),
         command: z.string().optional().describe("Exact single-line remote shell command"),
         preset: z.string().optional().describe("Saved command name on a configured target"),
         reason: z.string().max(500).optional().describe("Human-readable purpose for the audit log"),
@@ -213,7 +262,7 @@ export function createMcpServer(
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async ({ target, connection, command, preset, reason, timeoutMs }) => {
+    async ({ target, connection, command, preset, reason, timeoutMs, session }) => {
       const accessDecision = authorizeAccess(access, "ssh:exec", target);
       if (!accessDecision.allowed) return textResult(accessDecision, true);
       try {
@@ -234,12 +283,15 @@ export function createMcpServer(
         const decision = evaluateCommand(config, configuredTarget, remoteCommand, reason);
         if (!decision.allowed) return textResult({ target: configuredTarget, access: accessDecision, ...decision }, true);
         const resolvedTarget = getTarget(config, configuredTarget);
-        const result = await runRemoteCommand(config, configuredTarget, remoteCommand, {
+        const options = {
           source,
           actor: access.clientId,
           reason,
           timeoutMs: Math.min(timeoutMs ?? resolvedTarget.timeoutMs, resolvedTarget.timeoutMs),
-        });
+        } as const;
+        const result = session
+          ? await sessions.ssh(config, owner, session, configuredTarget, remoteCommand, options)
+          : await runRemoteCommand(config, configuredTarget, remoteCommand, options);
         return textResult({ access: accessDecision, policy: decision, result }, !result.ok);
       } catch (error) {
         return errorResult(error);
@@ -252,7 +304,9 @@ export function createMcpServer(
 
 export async function serveMcp(configPath?: string): Promise<void> {
   const config = await loadConfig(configPath);
-  const server = createMcpServer(config, LOCAL_ACCESS, () => loadConfig(config.path));
+  const sessions = new Sessions();
+  const server = createMcpServer(config, LOCAL_ACCESS, () => loadConfig(config.path), sessions);
+  server.server.onclose = () => sessions.shutdown();
   const transport = new StdioServerTransport();
   await server.connect(transport);
   console.error("mcp-ssh-connectors serving saved machines over stdio");

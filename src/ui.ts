@@ -8,6 +8,7 @@ import { loadConfig, readConfigDocument, resolveConfig } from "./config.js";
 import { savedCredential } from "./credentials.js";
 import { runFtp } from "./ftp.js";
 import { evaluateCommand, getSavedCommand } from "./policy.js";
+import { Sessions } from "./sessions.js";
 import { checkConnection, runRemoteCommand } from "./ssh.js";
 
 const identity = z.object({
@@ -50,6 +51,8 @@ const sshOperation = z.discriminatedUnion("type", [
 export async function serveUi(configPath?: string): Promise<void> {
   const initial = await loadConfig(configPath);
   const token = randomBytes(32).toString("base64url");
+  const sessions = new Sessions();
+  const owner = "local-ui";
   const app = express();
   app.disable("x-powered-by");
   app.use((_request, response, next) => {
@@ -136,6 +139,7 @@ export async function serveUi(configPath?: string): Promise<void> {
       root[group] = { ...entries, [name]: { ...replacement, ...values } };
       return { previousId: password === undefined ? undefined : previousId, next };
     });
+    if (!create) sessions.closeTarget(owner, name, group === "targets" ? "ssh" : "ftp");
     response.json({ ok: true });
   });
   app.post("/api/remove", async (request, response) => {
@@ -148,27 +152,47 @@ export async function serveUi(configPath?: string): Promise<void> {
       delete entries[name];
       return { previousId };
     });
+    sessions.closeTarget(owner, name, group === "targets" ? "ssh" : "ftp");
+    response.json({ ok: true });
+  });
+
+  app.post("/api/session/open", async (request, response) => {
+    const { name, group } = identity.parse(request.body);
+    response.json(await sessions.open(await loadConfig(initial.path), owner, group === "targets" ? "ssh" : "ftp", name));
+  });
+  app.post("/api/session/close", (request, response) => {
+    const { session } = z.object({ session: z.uuid() }).parse(request.body);
+    sessions.close(session, owner);
     response.json({ ok: true });
   });
 
   app.post("/api/operate", async (request, response) => {
-    const { name, group, operation } = identity.extend({ operation: z.unknown() }).parse(request.body);
+    const { name, group, operation, session } = identity.extend({
+      operation: z.unknown(), session: z.uuid().optional(),
+    }).parse(request.body);
     const config = await loadConfig(initial.path);
+    const options = { source: "ui", actor: owner } as const;
     if (group === "ftpTargets") {
-      response.json(await runFtp(config, name, ftpOperation.parse(operation), "ui", "local-ui"));
+      const task = ftpOperation.parse(operation);
+      response.json(session
+        ? await sessions.ftp(config, owner, session, name, task, options)
+        : await runFtp(config, name, task, options.source, options.actor));
       return;
     }
     const task = sshOperation.parse(operation);
     if (task.type === "check") {
-      response.json(await checkConnection(config, name, "ui", "local-ui"));
+      response.json(session
+        ? await sessions.ssh(config, owner, session, name, "true", { ...options, eventType: "check" })
+        : await checkConnection(config, name, options.source, options.actor));
       return;
     }
     const command = task.type === "preset" ? getSavedCommand(config, name, task.preset) : task.command;
     const decision = evaluateCommand(config, name, command, task.reason);
     if (!decision.allowed) throw new Error(decision.reason);
-    response.json(await runRemoteCommand(config, name, command, {
-      source: "ui", actor: "local-ui", reason: task.reason,
-    }));
+    const execOptions = { ...options, reason: task.reason };
+    response.json(session
+      ? await sessions.ssh(config, owner, session, name, command, execOptions)
+      : await runRemoteCommand(config, name, command, execOptions));
   });
 
   app.use(((error, _request, response, _next) => {

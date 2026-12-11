@@ -13,6 +13,7 @@ let machines = [];
 let selection;
 let editing;
 let maxTransferBytes;
+const sessions = new Map();
 const key = ({ group, name }) => `${group}/${name}`;
 const endpoint = (machine) => machine.protocol === "ssh"
   ? machine.destination + (machine.port ? ` · 端口 ${machine.port}` : "")
@@ -83,14 +84,58 @@ function renderPanel(error) {
 
   const output = node("pre", "output", "操作结果会显示在这里。");
   const files = node("div", "");
+  const connectionKey = key(machine);
+  const machineIdentity = { name: machine.name, group: machine.group };
   let running = false;
-  async function operate(operation, onSuccess) {
-    if (running) return;
-    running = true;
+  const sessionStatus = node("small", "muted", "");
+  const sessionButton = button("", async () => {
+    const existing = sessions.get(connectionKey);
+    sessionButton.disabled = true;
     output.classList.remove("error");
-    output.textContent = "正在连接…";
     try {
-      const result = await api("operate", { name: machine.name, group: machine.group, operation });
+      if (existing) {
+        await api("session/close", { session: existing.session });
+        sessions.delete(connectionKey);
+        output.textContent = "会话已断开。";
+      } else {
+        output.textContent = "正在登录并建立会话…";
+        const connected = await api("session/open", machineIdentity);
+        sessions.set(connectionKey, connected);
+        refreshSession(connected);
+        output.textContent = "会话已连接。接下来的操作会使用这条连接。";
+      }
+    } catch (error) {
+      output.classList.add("error");
+      output.textContent = error.message;
+    } finally {
+      sessionButton.disabled = false;
+      displaySession();
+    }
+  }, "primary");
+  function displaySession() {
+    const connected = sessions.has(connectionKey);
+    sessionButton.textContent = connected ? "断开会话" : "建立会话";
+    sessionStatus.textContent = connected ? "会话已连接 · 闲置 5 分钟后关闭" : "未建立会话";
+  }
+  function refreshSession(connected) {
+    clearTimeout(connected.timer);
+    connected.timer = setTimeout(() => {
+      if (sessions.get(connectionKey) !== connected) return;
+      sessions.delete(connectionKey);
+      if (selection === connectionKey) renderPanel();
+    }, connected.idleTimeoutSeconds * 1000);
+  }
+  displaySession();
+  async function operate(operation, onSuccess) {
+    if (running || sessionButton.disabled) return;
+    running = true;
+    sessionButton.disabled = true;
+    output.classList.remove("error");
+    const activeSession = sessions.get(connectionKey);
+    if (activeSession) clearTimeout(activeSession.timer);
+    output.textContent = activeSession ? "正在执行…" : "正在连接…";
+    try {
+      const result = await api("operate", { ...machineIdentity, operation, session: activeSession?.session });
       if (machine.protocol === "ssh") {
         const exit = result.timedOut ? "命令超时" : `退出码 ${result.exitCode ?? "未知"}`;
         output.classList.toggle("error", !result.ok);
@@ -107,18 +152,25 @@ function renderPanel(error) {
       }
       onSuccess?.(result);
     } catch (error) {
+      if (/Session is closed|Connection settings changed|FTP session disconnected/.test(error.message)) {
+        sessions.delete(connectionKey);
+        displaySession();
+      }
       output.classList.add("error");
       output.textContent = error.message;
     } finally {
       running = false;
+      sessionButton.disabled = false;
+      if (activeSession && sessions.get(connectionKey) === activeSession) refreshSession(activeSession);
     }
   }
 
   const title = node("div", "", node("div", "row", node("h1", "", machine.name),
     node("span", "badge", machine.protocol.toUpperCase())), node("p", "endpoint", endpoint(machine)));
   if (machine.description) title.append(node("p", "muted", machine.description));
+  title.append(sessionStatus);
   const header = node("div", "headline", title,
-    node("div", "row wrap", button("编辑", () => openEditor(machine)), button("检查连接", () => operate({ type: "check" }), "primary")));
+    node("div", "row wrap", button("编辑", () => openEditor(machine)), button("检查连接", () => operate({ type: "check" })), sessionButton));
   const controls = node("section", "card", node("h2", "", machine.protocol === "ssh" ? "远程命令" : "远程文件"));
   if (machine.protocol === "ssh") {
     const command = input("输入单行 SSH 命令");
@@ -290,6 +342,7 @@ form.addEventListener("submit", async (event) => {
       throw new Error("清除密码前，请在「使用环境变量」中指定密码来源。");
     }
     await api("save", { name, group, create: !editing, fields, password });
+    sessions.delete(key({ name, group }));
     editor.close();
     await refresh(key({ name, group }));
   } catch (error) {
@@ -309,6 +362,7 @@ byId("remove").addEventListener("click", async (event) => {
   control.disabled = true;
   try {
     await api("remove", { name: editing.name, group: editing.group });
+    sessions.delete(key(editing));
     editor.close();
     await refresh();
   } catch (error) {

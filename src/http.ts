@@ -6,6 +6,7 @@ import { createMcpHandler, OAuthError, OAuthErrorCode } from "@modelcontextproto
 import { verifyApiKey } from "./auth.js";
 import { isLoopbackHost, loadConfig } from "./config.js";
 import { createMcpServer } from "./mcp.js";
+import { Sessions } from "./sessions.js";
 
 export interface HttpOverrides {
   host?: string;
@@ -34,11 +35,12 @@ export async function serveHttp(configPath?: string, overrides: HttpOverrides = 
     },
   };
 
+  const sessions = new Sessions();
   const handler = createMcpHandler(({ authInfo }) => createMcpServer(config, {
     transport: "http",
     clientId: authInfo?.clientId,
     scopes: authInfo?.scopes ?? [],
-  }, () => loadConfig(config.path)));
+  }, () => loadConfig(config.path), sessions));
   const node = toNodeHandler(handler);
   const app = createMcpExpressApp({
     host,
@@ -57,6 +59,7 @@ export async function serveHttp(configPath?: string, overrides: HttpOverrides = 
     const shutdown = (): void => {
       if (closing) return;
       closing = true;
+      sessions.shutdown();
       void handler.close().finally(() => listener.close(() => resolvePromise()));
     };
     process.once("SIGINT", shutdown);

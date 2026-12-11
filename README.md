@@ -86,7 +86,7 @@ Leave **允许的命令** blank to allow commands that pass basic validation and
 }
 ```
 
-For the environment-variable option in this example, set `FILES_PASSWORD` in the environment that launches both the console and MCP. FTPS uses explicit TLS with certificate verification and defaults to port 21. Use `"protocol": "ftp"` for servers that require plaintext FTP. Each operation opens and closes its own connection. Small files are passed to MCP as standard Base64, with the decoded size limited by `defaults.maxOutputBytes` (1 MiB by default).
+For the environment-variable option in this example, set `FILES_PASSWORD` in the environment that launches both the console and MCP. FTPS uses explicit TLS with certificate verification and defaults to port 21. Use `"protocol": "ftp"` for servers that require plaintext FTP. Small files are passed to MCP as standard Base64, with the decoded size limited by `defaults.maxOutputBytes` (1 MiB by default).
 
 | MCP tool | Example arguments |
 | --- | --- |
@@ -95,6 +95,20 @@ For the environment-variable option in this example, set `FILES_PASSWORD` in the
 | `ftp_operate` | `{"target":"files","operation":{"type":"list","path":"/"}}` |
 
 `ftp_operate` also accepts `{"type":"check"}`, `{"type":"download","path":"report.txt"}`, and `{"type":"upload","path":"report.txt","contentBase64":"aGk="}`. Running MCP instances read saved profiles when handling tool calls, so dashboard changes are visible on the next call.
+
+### Reuse a connection
+
+In the workbench, select a machine and click **建立会话**. The workbench uses that connection for later operations until you click **断开会话** or the session is idle for five minutes. Sessions belong to the service process that opened them.
+
+MCP clients can use the same flow:
+
+1. Call `session_open` with `{"protocol":"ssh","target":"staging"}`. For FTP and FTPS profiles, use `"protocol":"ftp"`.
+2. Include the returned `session` ID and the same `target` in subsequent calls to `ssh_exec`, `ssh_check` or `ftp_operate`. A call without a session ID uses a one-off connection.
+3. Call `session_close` with `{"session":"SESSION_ID"}` when finished.
+
+SSH runs commands in separate execution channels on the same authenticated connection. Use `mcp-ssh connect TARGET` for an interactive shell that keeps its working directory and shell variables. Reusable SSH connections support direct targets, known host keys, saved passwords, unencrypted local identity files and an SSH agent configured through `SSH_AUTH_SOCK`. The one-off OpenSSH path also supports options such as ProxyJump and ProxyCommand.
+
+FTP and FTPS queue operations on one logged-in control connection. The protocol uses a separate data connection for each directory listing or transfer.
 
 In Codex, register the local MCP with an absolute script path. Omit the flag and path when using the default config:
 
