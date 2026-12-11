@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendAudit, commandFingerprint } from "./audit.js";
+import { readSavedPassword } from "./credentials.js";
 import { evaluateDynamicCommand, getTarget } from "./policy.js";
 import type {
   DynamicConnection,
@@ -328,6 +329,20 @@ export async function runRemoteCommand(
 ): Promise<ExecResult> {
   const target = getTarget(config, targetName);
   if (target.disabled) throw new Error(`Target ${targetName} is disabled`);
+  if (target.credentialId) {
+    const password = await readSavedPassword(target.credentialId);
+    const directory = await mkdtemp(join(tmpdir(), "mcp-ssh-credential-"));
+    try {
+      await restrictCredentialDirectory(directory);
+      const environment = await createAskpassEnvironment(directory, password);
+      return await executeRemoteCommand(
+        config, targetName, target, target.destination, command, options,
+        { automated: true, authenticationMode: "password" }, environment,
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
   return executeRemoteCommand(
     config,
     targetName,

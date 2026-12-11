@@ -3,6 +3,7 @@ export interface TargetConfig {
   description?: string;
   port?: number;
   identityFile?: string;
+  credentialId?: string;
   proxyJump?: string;
   knownHostsFile?: string;
   tags: string[];
@@ -21,7 +22,8 @@ export interface FtpTargetConfig {
   host: string;
   port: number;
   username: string;
-  passwordEnv: string;
+  passwordEnv?: string;
+  credentialId?: string;
   description?: string;
 }
 

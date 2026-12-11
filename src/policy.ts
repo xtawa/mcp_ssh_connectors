@@ -41,7 +41,7 @@ export function evaluateCommand(
     return { allowed: false, reason: "Command matched a deny rule", matchedPattern: deniedPattern };
   }
   if (target.allowedCommands.length === 0) {
-    return { allowed: false, reason: "Target has no allowedCommands rules; default deny is active" };
+    return { allowed: true, reason: "Target has no allowedCommands restrictions" };
   }
 
   const allowedPattern = match(target.allowedCommands, command);

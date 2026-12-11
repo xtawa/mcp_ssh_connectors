@@ -61,7 +61,9 @@ Run `init` only when starting with a new configuration. If you use a different f
 
 Use **添加连接** to add SSH, FTP or FTPS connections. The sidebar lists and searches all saved machines. Select one to check connectivity, edit or delete its profile, run SSH commands, or browse, download and upload remote files. Removing a profile deletes only the local configuration entry.
 
-SSH profiles use your local OpenSSH credentials. Set `allowedCommands` to the permitted command patterns. A named command under `commands` is evaluated against the same allow and deny rules and still requires a reason when `requireReason` is set.
+Enter a login password in **密码** when adding or editing an SSH, FTP or FTPS connection. The workbench saves the password in the current account's system credential store. The connector reads it when connecting. A blank password field keeps the saved password when editing. SSH can also use local OpenSSH credentials when no password is saved.
+
+Leave **允许的命令** blank to allow commands that pass basic validation and any deny rules. To restrict execution further, enter one allowed pattern per line. Named commands under `commands` follow the same policy and still require a reason when `requireReason` is set.
 
 ```json
 {
@@ -84,7 +86,7 @@ SSH profiles use your local OpenSSH credentials. Set `allowedCommands` to the pe
 }
 ```
 
-Set `FILES_PASSWORD` in the environment that launches both the console and MCP. The config stores the variable name. FTPS uses explicit TLS with certificate verification and defaults to port 21. Use `"protocol": "ftp"` for servers that require plaintext FTP. Each operation opens and closes its own connection. Small files are passed to MCP as standard Base64, with the decoded size limited by `defaults.maxOutputBytes` (1 MiB by default).
+For the environment-variable option in this example, set `FILES_PASSWORD` in the environment that launches both the console and MCP. FTPS uses explicit TLS with certificate verification and defaults to port 21. Use `"protocol": "ftp"` for servers that require plaintext FTP. Each operation opens and closes its own connection. Small files are passed to MCP as standard Base64, with the decoded size limited by `defaults.maxOutputBytes` (1 MiB by default).
 
 | MCP tool | Example arguments |
 | --- | --- |
@@ -276,7 +278,7 @@ New API keys default to target `*`, which permits their SSH operation scopes to 
 }
 ```
 
-The `targets` object is optional and may be empty. For configured targets, deny rules run before allow rules and a target with no `allowedCommands` is blocked. Dynamic connections bypass these configured command expressions and retain only the global length and single-line validation.
+The `targets` object is optional and may be empty. For configured targets, deny rules run before allow rules. Omit `allowedCommands` or leave it empty to allow every command that passes validation and the deny rules. Dynamic connections bypass these configured command expressions and retain only the global length and single-line validation.
 
 ## Terminal commands
 

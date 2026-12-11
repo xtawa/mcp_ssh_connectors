@@ -94,7 +94,10 @@ function renderPanel(error) {
       if (machine.protocol === "ssh") {
         const exit = result.timedOut ? "命令超时" : `退出码 ${result.exitCode ?? "未知"}`;
         output.classList.toggle("error", !result.ok);
-        output.textContent = [exit, result.stdout, result.stderr, result.truncated ? "输出已截断" : ""].filter(Boolean).join("\n");
+        const hostKeyHelp = result.stderr.includes("Host key verification failed")
+          ? "请先在终端用 SSH 确认服务器指纹，再回到工作台重试。"
+          : "";
+        output.textContent = [exit, result.stdout, result.stderr, hostKeyHelp, result.truncated ? "输出已截断" : ""].filter(Boolean).join("\n");
       } else if (result.directory !== undefined) {
         output.textContent = `连接成功 · 当前目录 ${result.directory}`;
       } else if (result.entries) {
@@ -211,8 +214,16 @@ function protocolFields() {
   const ssh = field("protocol").value === "ssh";
   byId("ssh-fields").hidden = !ssh;
   byId("ftp-fields").hidden = ssh;
+  byId("ssh-options").hidden = !ssh;
+  byId("ftp-options").hidden = ssh;
   field("destination").required = ssh;
-  for (const name of ["host", "username", "passwordEnv"]) field(name).required = !ssh;
+  for (const name of ["host", "username"]) field(name).required = !ssh;
+  const useSaved = editing?.hasPassword && !field("clearPassword").checked;
+  field("password").disabled = field("clearPassword").checked;
+  field("password").required = !ssh && !useSaved && !field("passwordEnv").value.trim();
+  byId("password-hint").textContent = useSaved
+    ? "已保存密码。留空保留，填写即可替换。"
+    : ssh ? "使用密钥或本机 SSH 登录时可留空。" : "填写服务器登录密码。";
 }
 
 function openEditor(machine) {
@@ -220,6 +231,9 @@ function openEditor(machine) {
   form.reset();
   byId("form-error").hidden = true;
   byId("remove").hidden = !machine;
+  byId("clear-password").hidden = !machine?.hasPassword;
+  byId("ssh-options").open = Boolean(machine?.allowedCommands?.length || Object.keys(machine?.commands ?? {}).length);
+  byId("ftp-options").open = Boolean(machine?.passwordEnv);
   byId("editor-title").textContent = machine ? "编辑连接" : "添加连接";
   field("name").readOnly = Boolean(machine);
   field("protocol").disabled = machine?.protocol === "ssh";
@@ -271,7 +285,11 @@ form.addEventListener("submit", async (event) => {
     } else {
       Object.assign(fields, { protocol, host: value("host"), username: value("username"), passwordEnv: value("passwordEnv") });
     }
-    await api("save", { name, group, create: !editing, fields });
+    const password = field("clearPassword").checked ? null : field("password").value || undefined;
+    if (protocol !== "ssh" && password === null && !fields.passwordEnv) {
+      throw new Error("清除密码前，请在「使用环境变量」中指定密码来源。");
+    }
+    await api("save", { name, group, create: !editing, fields, password });
     editor.close();
     await refresh(key({ name, group }));
   } catch (error) {
@@ -284,6 +302,7 @@ form.addEventListener("submit", async (event) => {
 
 byId("add").addEventListener("click", () => openEditor());
 byId("close").addEventListener("click", () => editor.close());
+editor.addEventListener("close", () => { field("password").value = ""; });
 byId("remove").addEventListener("click", async (event) => {
   if (!editing || !window.confirm(`删除连接 ${editing.name}？`)) return;
   const control = event.currentTarget;
@@ -302,4 +321,9 @@ byId("remove").addEventListener("click", async (event) => {
 byId("search").addEventListener("input", renderSidebar);
 byId("refresh").addEventListener("click", () => refresh());
 field("protocol").addEventListener("change", protocolFields);
+field("passwordEnv").addEventListener("input", protocolFields);
+field("clearPassword").addEventListener("change", () => {
+  if (field("clearPassword").checked) field("password").value = "";
+  protocolFields();
+});
 void refresh();

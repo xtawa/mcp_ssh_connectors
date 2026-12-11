@@ -41,10 +41,10 @@ test("deny rules take precedence over allow rules", () => {
   assert.match(decision.reason, /deny rule/);
 });
 
-test("default deny applies when no allow rule exists", () => {
-  const decision = evaluateCommand(config({ allowedCommands: [] }), "demo", "hostname");
-  assert.equal(decision.allowed, false);
-  assert.match(decision.reason, /default deny/);
+test("an empty allowlist permits commands unless a deny rule applies", () => {
+  const unrestricted = config({ allowedCommands: [] });
+  assert.equal(evaluateCommand(unrestricted, "demo", "pwd").allowed, true);
+  assert.equal(evaluateCommand(unrestricted, "demo", "sudo hostname").allowed, false);
 });
 
 test("rejects multi-line commands", () => {

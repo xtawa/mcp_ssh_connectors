@@ -22,11 +22,7 @@
   },
   "policy": {
     "maxCommandLength": 4096,
-    "deniedCommands": [
-      "(?:^|[;&|]\\s*)rm\\s+-rf(?:\\s|$)",
-      "(?:^|\\s)sudo(?:\\s|$)",
-      "(?:^|\\s)(?:shutdown|reboot|poweroff)(?:\\s|$)"
-    ]
+    "deniedCommands": []
   },
   "targets": {},
   "ftpTargets": {}

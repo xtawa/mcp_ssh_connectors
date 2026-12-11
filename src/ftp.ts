@@ -1,6 +1,7 @@
 import { Readable, Writable } from "node:stream";
 import { Client } from "basic-ftp";
 import { appendAudit } from "./audit.js";
+import { readSavedPassword } from "./credentials.js";
 import type { ExecutionSource, ResolvedConfig } from "./types.js";
 
 export type FtpOperation =
@@ -19,7 +20,9 @@ export async function runFtp(
   const targets = config.ftpTargets ?? {};
   if (!Object.hasOwn(targets, name)) throw new Error(`Unknown FTP target ${JSON.stringify(name)}`);
   const target = targets[name]!;
-  const password = process.env[target.passwordEnv];
+  const password = target.credentialId
+    ? await readSavedPassword(target.credentialId)
+    : target.passwordEnv && process.env[target.passwordEnv];
   if (!password) throw new Error(`Set ${target.passwordEnv} in the service environment for FTP target ${name}`);
   if (/[\r\n\0]/.test(password)) throw new Error("FTP password contains an unsupported character");
   if ("path" in operation && /[\r\n\0]/.test(operation.path ?? "")) throw new Error("Invalid FTP path");
