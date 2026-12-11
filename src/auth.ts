@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 
 const KEY_ID = /^[A-Za-z0-9_-]{8,32}$/;
 const TARGET = /^(?:\*|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
-const ALLOWED_SCOPES = new Set(["mcp", "ssh:read", "ssh:exec"]);
+const ALLOWED_SCOPES = new Set(["mcp", "ssh:read", "ssh:exec", "ftp:read", "ftp:write"]);
 const MAX_KEY_LIFETIME_MS = 366 * 86_400_000;
 
 export interface ApiKeyRecord {
@@ -94,7 +94,7 @@ export async function createApiKey(path: string, options: CreateApiKeyOptions): 
   }
   const scopes = unique(options.scopes);
   if (!scopes.includes("mcp") || scopes.some((scope) => !ALLOWED_SCOPES.has(scope))) {
-    throw new Error("Scopes must include mcp and may contain only mcp, ssh:read, and ssh:exec");
+    throw new Error(`Scopes must include mcp and may contain only ${[...ALLOWED_SCOPES].join(", ")}`);
   }
   const targets = unique(options.targets);
   if (targets.length === 0 || targets.some((target) => !TARGET.test(target))) {

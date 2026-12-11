@@ -28,5 +28,6 @@
       "(?:^|\\s)(?:shutdown|reboot|poweroff)(?:\\s|$)"
     ]
   },
-  "targets": {}
+  "targets": {},
+  "ftpTargets": {}
 }

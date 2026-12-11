@@ -38,7 +38,7 @@ export async function serveHttp(configPath?: string, overrides: HttpOverrides = 
     transport: "http",
     clientId: authInfo?.clientId,
     scopes: authInfo?.scopes ?? [],
-  }));
+  }, () => loadConfig(config.path)));
   const node = toNodeHandler(handler);
   const app = createMcpExpressApp({
     host,

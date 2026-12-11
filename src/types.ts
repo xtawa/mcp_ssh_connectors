@@ -7,12 +7,22 @@ export interface TargetConfig {
   knownHostsFile?: string;
   tags: string[];
   allowedCommands: string[];
+  commands?: Record<string, string>;
   deniedCommands: string[];
   disabled: boolean;
   timeoutMs: number;
   connectTimeoutSeconds: number;
   maxOutputBytes: number;
   requireReason: boolean;
+}
+
+export interface FtpTargetConfig {
+  protocol: "ftp" | "ftps";
+  host: string;
+  port: number;
+  username: string;
+  passwordEnv: string;
+  description?: string;
 }
 
 export type DynamicAuthentication =
@@ -51,9 +61,10 @@ export interface ResolvedConfig {
   maxCommandLength: number;
   dynamicDefaults: DynamicDefaults;
   targets: Record<string, TargetConfig>;
+  ftpTargets?: Record<string, FtpTargetConfig>;
 }
 
-export type ExecutionSource = "mcp" | "mcp-http" | "cli";
+export type ExecutionSource = "mcp" | "mcp-http" | "cli" | "ui";
 
 export interface RemoteCommandOptions {
   source: ExecutionSource;

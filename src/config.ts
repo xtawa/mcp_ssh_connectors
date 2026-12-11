@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { ResolvedConfig, TargetConfig } from "./types.js";
+import type { FtpTargetConfig, ResolvedConfig, TargetConfig } from "./types.js";
 
 const TARGET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
@@ -27,6 +27,7 @@ const EXAMPLE_CONFIG = {
     ],
   },
   targets: {},
+  ftpTargets: {},
 };
 
 export const CONFIG_EXAMPLE = `${JSON.stringify(EXAMPLE_CONFIG, null, 2)}\n`;
@@ -129,6 +130,11 @@ function validatePatterns(patterns: string[], label: string): void {
 }
 
 export async function loadConfig(configPath = defaultConfigPath()): Promise<ResolvedConfig> {
+  const { path, root } = await readConfigDocument(configPath);
+  return resolveConfig(path, root);
+}
+
+export async function readConfigDocument(configPath = defaultConfigPath()): Promise<{ path: string; root: Record<string, unknown> }> {
   const path = resolve(expandUserPath(configPath));
   const rawText = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") {
@@ -144,7 +150,10 @@ export async function loadConfig(configPath = defaultConfigPath()): Promise<Reso
     throw new Error(`Invalid JSON in ${path}: ${String(error)}`);
   }
 
-  const root = asObject(parsed, "config");
+  return { path, root: asObject(parsed, "config") };
+}
+
+export function resolveConfig(path: string, root: Record<string, unknown>): ResolvedConfig {
   if (root.version !== undefined && root.version !== 1) throw new Error("config.version must be 1");
 
   const defaults = objectOrEmpty(root.defaults, "defaults");
@@ -182,6 +191,8 @@ export async function loadConfig(configPath = defaultConfigPath()): Promise<Reso
     const knownHostsFile = optionalString(raw.knownHostsFile, `targets.${name}.knownHostsFile`) ?? defaultKnownHosts;
     const description = optionalString(raw.description, `targets.${name}.description`);
     const port = raw.port === undefined ? undefined : integerValue(raw.port, 22, `targets.${name}.port`, 1, 65_535);
+    const commands = Object.fromEntries(Object.entries(objectOrEmpty(raw.commands, `targets.${name}.commands`))
+      .map(([preset, command]) => [preset, stringValue(command, "", `targets.${name}.commands.${preset}`)]));
 
     targets[name] = {
       destination,
@@ -192,12 +203,39 @@ export async function loadConfig(configPath = defaultConfigPath()): Promise<Reso
       knownHostsFile: knownHostsFile ? resolve(expandUserPath(knownHostsFile)) : undefined,
       tags: stringArray(raw.tags, `targets.${name}.tags`),
       allowedCommands,
+      commands,
       deniedCommands: [...globalDeniedCommands, ...targetDeniedCommands],
       disabled: booleanValue(raw.disabled, false, `targets.${name}.disabled`),
       timeoutMs: integerValue(raw.timeoutMs, defaultTimeout, `targets.${name}.timeoutMs`, 100, 600_000),
       connectTimeoutSeconds: integerValue(raw.connectTimeoutSeconds, defaultConnectTimeout, `targets.${name}.connectTimeoutSeconds`, 1, 120),
       maxOutputBytes: integerValue(raw.maxOutputBytes, defaultMaxOutput, `targets.${name}.maxOutputBytes`, 1_024, 10_485_760),
       requireReason: booleanValue(raw.requireReason, false, `targets.${name}.requireReason`),
+    };
+  }
+
+  const ftpTargets: Record<string, FtpTargetConfig> = Object.create(null);
+  for (const [name, value] of Object.entries(objectOrEmpty(root.ftpTargets, "ftpTargets"))) {
+    const label = `ftpTargets.${name}`;
+    if (!TARGET_NAME.test(name)) throw new Error(`Invalid FTP target name ${JSON.stringify(name)}`);
+    const raw = asObject(value, label);
+    const protocol = raw.protocol ?? "ftps";
+    if (protocol !== "ftp" && protocol !== "ftps") throw new Error(`${label}.protocol must be ftp or ftps`);
+    const host = optionalString(raw.host, `${label}.host`);
+    const username = optionalString(raw.username, `${label}.username`);
+    const passwordEnv = optionalString(raw.passwordEnv, `${label}.passwordEnv`);
+    if (!host || !username || !passwordEnv) throw new Error(`${label} requires host, username and passwordEnv`);
+    validateEndpoint(host, `${label}.host`);
+    validateEndpoint(username, `${label}.username`);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(passwordEnv)) {
+      throw new Error(`${label}.passwordEnv must be an environment variable name`);
+    }
+    ftpTargets[name] = {
+      protocol,
+      host,
+      username,
+      passwordEnv,
+      port: integerValue(raw.port, 21, `${label}.port`, 1, 65_535),
+      description: optionalString(raw.description, `${label}.description`),
     };
   }
 
@@ -230,6 +268,7 @@ export async function loadConfig(configPath = defaultConfigPath()): Promise<Reso
       knownHostsFile: defaultKnownHosts ? resolve(expandUserPath(defaultKnownHosts)) : undefined,
     },
     targets,
+    ftpTargets,
   };
 }
 

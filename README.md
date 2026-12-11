@@ -26,6 +26,8 @@ Node.js 20+ and an OpenSSH-compatible `ssh` executable are required.
 ## Included
 
 - MCP tools: `ssh_list_targets`, `ssh_preview`, `ssh_check`, `ssh_exec`; check/exec accept configured targets or arbitrary dynamic connections
+- Local management console for saved SSH, FTP and FTPS connections
+- MCP tools `list_machines` and `ftp_operate`, plus saved command presets on `ssh_exec`
 - Local stdio MCP and authenticated Streamable HTTP MCP
 - API key creation, listing, expiry, target scopes, operation scopes, and revocation
 - Local CLI: `init`, `targets`, `preview`, `check`, `exec`, `connect`, `mcp`, `http`, `key`
@@ -43,6 +45,59 @@ npm run check
 npm link
 mcp-ssh init
 $EDITOR ~/.config/mcp-ssh/config.json
+```
+
+## 连接工作台 · Local management console
+
+After installing, run these commands from the repository:
+
+```text
+npm run build
+node dist/cli.js init
+node dist/cli.js ui
+```
+
+Run `init` only when starting with a new configuration. If you use a different file, pass `--config PATH` to both commands. Open the complete loopback URL printed by `ui` in a browser. The URL grants access to that local instance.
+
+Use **添加连接** to add SSH, FTP or FTPS connections. The sidebar lists and searches all saved machines. Select one to check connectivity, edit or delete its profile, run SSH commands, or browse, download and upload remote files. Removing a profile deletes only the local configuration entry.
+
+SSH profiles use your local OpenSSH credentials. Set `allowedCommands` to the permitted command patterns. A named command under `commands` is evaluated against the same allow and deny rules and still requires a reason when `requireReason` is set.
+
+```json
+{
+  "version": 1,
+  "targets": {
+    "staging": {
+      "destination": "deploy@staging.example.com",
+      "allowedCommands": ["^hostname$"],
+      "commands": { "hostname": "hostname" }
+    }
+  },
+  "ftpTargets": {
+    "files": {
+      "protocol": "ftps",
+      "host": "files.example.com",
+      "username": "deploy",
+      "passwordEnv": "FILES_PASSWORD"
+    }
+  }
+}
+```
+
+Set `FILES_PASSWORD` in the environment that launches both the console and MCP. The config stores the variable name. FTPS uses explicit TLS with certificate verification and defaults to port 21. Use `"protocol": "ftp"` for servers that require plaintext FTP. Each operation opens and closes its own connection. Small files are passed to MCP as standard Base64, with the decoded size limited by `defaults.maxOutputBytes` (1 MiB by default).
+
+| MCP tool | Example arguments |
+| --- | --- |
+| `list_machines` | `{}` |
+| `ssh_exec` | `{"target":"staging","preset":"hostname"}` |
+| `ftp_operate` | `{"target":"files","operation":{"type":"list","path":"/"}}` |
+
+`ftp_operate` also accepts `{"type":"check"}`, `{"type":"download","path":"report.txt"}`, and `{"type":"upload","path":"report.txt","contentBase64":"aGk="}`. Running MCP instances read saved profiles when handling tool calls, so dashboard changes are visible on the next call.
+
+In Codex, register the local MCP with an absolute script path. Omit the flag and path when using the default config:
+
+```text
+codex mcp add remote-workbench -- node ABSOLUTE_PATH_TO/dist/cli.js mcp --config ABSOLUTE_PATH_TO/config.json
 ```
 
 After adding an optional configured target, it can still be tested through the CLI:
@@ -173,6 +228,10 @@ Keep the token in the client environment or secret manager. Do not commit it. Fo
 | `mcp` | Required to reach the MCP endpoint |
 | `ssh:read` | List targets, preview commands, and check connectivity |
 | `ssh:exec` | Execute commands that also pass host policy |
+| `ftp:read` | List saved FTP/FTPS targets, check login, list files and download |
+| `ftp:write` | Upload files to saved FTP/FTPS targets |
+
+`list_machines` shows only the protocols and target names permitted by the API key. SSH and FTP target scopes use the saved name in each protocol, so the protocol scopes still determine which operations the caller can use.
 
 New API keys default to target `*`, which permits their SSH operation scopes to use dynamic connections. `--targets` remains available to restrict access to legacy configured targets; it does not restrict dynamic hosts.
 
@@ -227,7 +286,9 @@ mcp-ssh targets [--config PATH]
 mcp-ssh preview TARGET [--reason TEXT] -- COMMAND
 mcp-ssh check TARGET [--config PATH]
 mcp-ssh exec TARGET [--reason TEXT] -- COMMAND
+mcp-ssh run TARGET PRESET [--reason TEXT]
 mcp-ssh connect TARGET [--config PATH]
+mcp-ssh ui [--config PATH]
 mcp-ssh mcp [--config PATH]
 mcp-ssh http [--host HOST] [--port PORT] [--config PATH]
 mcp-ssh key create NAME [--targets LIST] [--scopes LIST] [--expires 30d]

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>连接工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside>
+      <a href="/" class="brand"><span aria-hidden="true">›_</span> 连接工作台</a>
+      <button id="add" class="primary">＋ 添加连接</button>
+      <label class="search"><span class="sr-only">搜索机器</span><input id="search" placeholder="搜索机器或地址"></label>
+      <div class="list-label"><span>已保存的机器</span><span id="count"></span></div>
+      <nav id="machines" aria-label="已保存的机器"></nav>
+      <footer><span class="dot"></span> 本地工作台 <code>MCP</code></footer>
+    </aside>
+    <main>
+      <header><nav aria-label="当前位置">机器管理 <span id="breadcrumb"></span></nav><button id="refresh" class="quiet">刷新列表</button></header>
+      <section id="panel" aria-live="polite"></section>
+    </main>
+  </div>
+  <dialog id="editor">
+    <form id="machine-form">
+      <div class="dialog-heading"><h2 id="editor-title">添加连接</h2><button type="button" id="close" class="quiet" aria-label="关闭">×</button></div>
+      <div class="fields">
+        <label>协议<select name="protocol"><option value="ssh">SSH</option><option value="ftps">FTPS</option><option value="ftp">FTP</option></select></label>
+        <label>连接名称<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="staging"></label>
+        <label>端口<input name="port" type="number" min="1" max="65535" placeholder="默认端口"></label>
+        <label>描述<input name="description" placeholder="例如 测试环境"></label>
+      </div>
+      <div id="ssh-fields">
+        <div class="fields">
+          <label>SSH 目标<input name="destination" placeholder="deploy@server 或 SSH 别名"></label>
+          <label>私钥文件路径<input name="identityFile" placeholder="可选，使用本机 SSH 配置"></label>
+        </div>
+        <label>允许执行的命令 <span>每行一条正则表达式</span><textarea name="allowedCommands" rows="2" placeholder="^hostname$"></textarea></label>
+        <label>命令预设 <span>每行填写 名称=命令</span><textarea name="commands" rows="2" placeholder="hostname=hostname"></textarea></label>
+        <div class="checks"><label><input name="requireReason" type="checkbox"> 执行时要求填写原因</label><label><input name="disabled" type="checkbox"> 停用连接</label></div>
+      </div>
+      <div id="ftp-fields" class="fields" hidden>
+        <label>主机<input name="host" placeholder="files.example.com"></label>
+        <label>用户名<input name="username" placeholder="deploy"></label>
+        <label class="full">密码环境变量<input name="passwordEnv" placeholder="例如 FTP_PASSWORD"></label>
+        <small class="full">在启动工作台和 MCP 的环境中设置该变量。</small>
+      </div>
+      <p id="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" id="remove" class="quiet" hidden>删除连接</button><button type="submit" class="primary">保存连接</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

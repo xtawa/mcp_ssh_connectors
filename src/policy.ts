@@ -6,8 +6,14 @@ function match(patterns: string[], command: string): string | undefined {
 
 export function getTarget(config: ResolvedConfig, targetName: string): TargetConfig {
   const target = config.targets[targetName];
-  if (!target) throw new Error(`Unknown target ${JSON.stringify(targetName)}`);
+  if (!Object.hasOwn(config.targets, targetName) || !target) throw new Error(`Unknown target ${JSON.stringify(targetName)}`);
   return target;
+}
+
+export function getSavedCommand(config: ResolvedConfig, targetName: string, preset: string): string {
+  const commands = getTarget(config, targetName).commands;
+  if (!commands || !Object.hasOwn(commands, preset)) throw new Error(`Unknown SSH command preset ${JSON.stringify(preset)}`);
+  return commands[preset]!;
 }
 
 export function evaluateCommand(
@@ -17,7 +23,7 @@ export function evaluateCommand(
   reason?: string,
 ): PolicyDecision {
   const target = config.targets[targetName];
-  if (!target) return { allowed: false, reason: `Unknown target ${JSON.stringify(targetName)}` };
+  if (!Object.hasOwn(config.targets, targetName) || !target) return { allowed: false, reason: `Unknown target ${JSON.stringify(targetName)}` };
   if (target.disabled) return { allowed: false, reason: `Target ${targetName} is disabled` };
   if (command.trim() === "") return { allowed: false, reason: "Command may not be empty" };
   if (command.includes("\0") || command.includes("\n") || command.includes("\r")) {

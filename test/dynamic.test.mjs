@@ -44,6 +44,26 @@ test("configuration may omit named targets", async () => {
   }
 });
 
+test("loads saved SSH presets and FTP/FTPS connection profiles", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "mcp-ssh-catalog-"));
+  try {
+    const path = join(directory, "config.json");
+    await writeFile(path, JSON.stringify({
+      targets: { staging: { destination: "deploy@staging.example", commands: { host: "hostname" } } },
+      ftpTargets: {
+        files: { host: "files.example", username: "deploy", passwordEnv: "FILES_PASSWORD" },
+        legacy: { protocol: "ftp", host: "legacy.example", port: 2121, username: "deploy", passwordEnv: "LEGACY_PASSWORD" },
+      },
+    }), "utf8");
+    const loaded = await loadConfig(path);
+    assert.equal(loaded.targets.staging.commands.host, "hostname");
+    assert.deepEqual([loaded.ftpTargets.files.protocol, loaded.ftpTargets.files.port], ["ftps", 21]);
+    assert.deepEqual([loaded.ftpTargets.legacy.protocol, loaded.ftpTargets.legacy.port], ["ftp", 2121]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("dynamic command policy permits any validated single-line command", () => {
   assert.equal(evaluateDynamicCommand(config(), "sudo rm -rf /").allowed, true);
   assert.equal(evaluateDynamicCommand(config(), "echo first\necho second").allowed, false);

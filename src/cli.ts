@@ -3,17 +3,20 @@ import { createApiKey, listApiKeys, parseExpiry, revokeApiKey } from "./auth.js"
 import { defaultConfigPath, initializeConfig, loadConfig } from "./config.js";
 import { serveHttp } from "./http.js";
 import { serveMcp } from "./mcp.js";
-import { evaluateCommand } from "./policy.js";
+import { evaluateCommand, getSavedCommand } from "./policy.js";
 import { checkConnection, connectInteractive, runRemoteCommand } from "./ssh.js";
+import { serveUi } from "./ui.js";
 
 const HELP = `mcp-ssh - host-side OpenSSH bridge for MCP and humans
 
 Usage:
   mcp-ssh init [--config PATH]
   mcp-ssh targets [--config PATH]
+  mcp-ssh ui [--config PATH]
   mcp-ssh preview TARGET [--reason TEXT] -- COMMAND
   mcp-ssh check TARGET [--config PATH]
   mcp-ssh exec TARGET [--reason TEXT] -- COMMAND
+  mcp-ssh run TARGET PRESET [--reason TEXT]
   mcp-ssh connect TARGET [--config PATH]
   mcp-ssh mcp [--config PATH]
   mcp-ssh http [--host HOST] [--port PORT] [--config PATH]
@@ -21,7 +24,7 @@ Usage:
   mcp-ssh key list
   mcp-ssh key revoke KEY_ID
 
-API key scopes: mcp, ssh:read, ssh:exec. New keys default to mcp,ssh:read.
+API key scopes: mcp, ssh:read, ssh:exec, ftp:read, ftp:write. New keys default to mcp,ssh:read.
 New keys default to target '*' so their SSH scopes can use dynamic connections.
 `;
 
@@ -76,7 +79,7 @@ async function manageKeys(configPath: string | undefined, args: string[]): Promi
     const scopes = csv(takeOption(args, "--scopes") ?? "mcp,ssh:read");
     const expiresAt = parseExpiry(takeOption(args, "--expires") ?? "30d");
     if (!targets.includes("*")) {
-      const unknown = targets.filter((target) => !config.targets[target]);
+      const unknown = targets.filter((target) => !Object.hasOwn(config.targets, target) && !Object.hasOwn(config.ftpTargets ?? {}, target));
       if (unknown.length > 0) throw new Error(`Unknown target(s): ${unknown.join(", ")}`);
     }
     const created = await createApiKey(config.authKeyStore, { name, targets, scopes, expiresAt });
@@ -107,6 +110,10 @@ async function main(): Promise<void> {
   }
   if (command === "mcp") {
     await serveMcp(configPath);
+    return;
+  }
+  if (command === "ui") {
+    await serveUi(configPath);
     return;
   }
   if (command === "http") {
@@ -147,9 +154,11 @@ async function main(): Promise<void> {
     process.exitCode = connectInteractive(config, target);
     return;
   }
-  if (command === "preview" || command === "exec") {
+  if (command === "preview" || command === "exec" || command === "run") {
     const reason = takeReason(args);
-    const remoteCommand = commandFrom(args);
+    const preset = args[0];
+    if (command === "run" && (!preset || args.length !== 1)) throw new Error("run requires a single preset name");
+    const remoteCommand = command === "run" ? getSavedCommand(config, target, preset!) : commandFrom(args);
     const decision = evaluateCommand(config, target, remoteCommand, reason);
     if (command === "preview" || !decision.allowed) {
       process.stdout.write(`${JSON.stringify({ target, command: remoteCommand, ...decision }, null, 2)}\n`);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluateCommand } from "../dist/policy.js";
+import { evaluateCommand, getSavedCommand } from "../dist/policy.js";
 
 function config(overrides = {}) {
   return {
@@ -55,4 +55,13 @@ test("enforces a required reason", () => {
   const secured = config({ requireReason: true });
   assert.equal(evaluateCommand(secured, "demo", "hostname").allowed, false);
   assert.equal(evaluateCommand(secured, "demo", "hostname", "diagnostics").allowed, true);
+});
+
+test("saved command names resolve only on their target and remain subject to policy", () => {
+  const saved = config({ commands: { status: "hostname", denied: "sudo hostname" }, requireReason: true });
+  const command = getSavedCommand(saved, "demo", "status");
+  assert.equal(evaluateCommand(saved, "demo", command).allowed, false);
+  assert.equal(evaluateCommand(saved, "demo", command, "diagnostics").allowed, true);
+  assert.equal(evaluateCommand(saved, "demo", getSavedCommand(saved, "demo", "denied"), "diagnostics").allowed, false);
+  assert.throws(() => getSavedCommand(saved, "demo", "constructor"), /Unknown SSH command preset/);
 });

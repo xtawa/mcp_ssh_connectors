@@ -13,7 +13,7 @@ export const LOCAL_ACCESS: McpAccessContext = {
 
 export function authorizeAccess(
   access: McpAccessContext,
-  requiredScope: "ssh:read" | "ssh:exec",
+  requiredScope: "ssh:read" | "ssh:exec" | "ftp:read" | "ftp:write",
   target?: string,
 ): AccessDecision {
   if (access.transport === "stdio") return { allowed: true, reason: "Local stdio transport" };
